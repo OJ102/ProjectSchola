@@ -278,7 +278,8 @@ def generate_fast_path_brief(d, u):
     spans = []
     spans_jsonl = os.path.join(d, "spans.jsonl")
     if os.path.exists(spans_jsonl):
-        if "spans" in u and u["spans"]:
+        # units.py stores "spans" as a count (int); only treat it as an id list when it is one.
+        if isinstance(u.get("spans"), list) and u["spans"]:
             spans_set = set(u["spans"])
             with open(spans_jsonl, encoding="utf-8") as f:
                 for line in f:
