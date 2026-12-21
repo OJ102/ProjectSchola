@@ -753,6 +753,14 @@ if want docs; then
 fi
 
 
+echo "== explain-back =="
+if want explain-back; then
+  while IFS= read -r l; do
+    case "$l" in ok\ *) ok "explain-back: ${l#ok }";; FAIL\ *) l="${l#FAIL }"; bad "explain-back: ${l%% :: *}" "${l#* :: }";; *) [ -n "$l" ] && bad "explain-back: checker output" "$l";; esac
+  done < <(bash "$ROOT/tests/test_explain_back_docs.sh" 2>&1)
+fi
+
+
 # source mode (increment 1): adapter contract, store safety, scans, real book, git hygiene
 . "$ROOT/tests/source/groups.sh"
 

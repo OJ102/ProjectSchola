@@ -616,3 +616,14 @@ if want source-git; then
     o=$(cd "$ROOT" && claude plugin validate . 2>&1); [[ "$o" == *"Validation passed"* ]] && ok "plugin: claude plugin validate . passes" || bad "plugin: claude plugin validate . passes" "$(tail -5 <<<"$o")"
   else skip "plugin: validate" "no claude CLI"; fi
 fi
+
+echo "== source-gaps =="
+if want source-gaps; then
+  if [ ! -f "$ROOT/hooks/source-brief.sh" ]; then skip "source-gaps" "no hooks/source-brief.sh"
+  else
+    D="$WORK/gaps"; mkdir -p "$D"
+    gout=$(python3 -I "$TSRC/check_gaps.py" "$ROOT" "$D" 2>&1)
+    while IFS= read -r l; do case "$l" in skip\ *) l="${l#skip }"; skip "gaps: ${l%% :: *}" "${l#* :: }";; esac; done <<<"$gout"
+    tally "gaps: " < <(grep -v '^skip ' <<<"$gout")
+  fi
+fi

@@ -8,6 +8,8 @@ usage: brief.py units <slug>                       unit map with brief and progr
                                                     run semantic claim entailment checker on brief
        brief.py mark <slug> <unit-id> <status> [--score N/M] [--note TEXT]
                                                     record progress (status: started|done|skipped)
+       brief.py gap <slug> <unit-id> --node TEXT --what TEXT --outcome retaught|known
+                                                    save a gap found by "explain it back" (shown in review)
        brief.py review <slug> [--all]               list spaced review queue (due or upcoming)
        brief.py where <slug> "<query>" [--max N] [--json]
                                                     search segments for query; returns locator and verbatim quote
@@ -54,6 +56,8 @@ DENY = ["Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/**)", "Read(~/.gnu
 STATUSES = ("started", "done", "skipped")
 FAST_PATH_TOKENS = int(os.environ.get("SCHOLA_FAST_PATH_THRESHOLD", "2000"))
 REVIEW_INTERVALS = [1, 3, 7, 14, 30, 60]
+GAP_OUTCOMES = ("retaught", "known")
+GAP_CAP = 50
 
 
 def store_dir(slug):
@@ -872,6 +876,20 @@ def mirror(d, slug, prog):
     else:
         lines.append("No units completed for review yet.")
 
+    lines.append("")
+    lines.append("## Gaps")
+    gap_rows = []
+    for u in units:
+        for g in prog["units"].get(u["id"], {}).get("gaps") or []:
+            gap_rows.append(f"| {u['id']} | {str(g.get('node', '')).replace('|', '/')} | "
+                            f"{str(g.get('what', '')).replace('|', '/')} | {g.get('outcome', '')} |")
+    if gap_rows:
+        lines.append("| Unit | Node | Gap | Outcome |")
+        lines.append("|---|---|---|---|")
+        lines.extend(gap_rows)
+    else:
+        lines.append("No gaps saved yet.")
+
     st.atomic_write(os.path.join(vdir, "progress.md"), ("\n".join(lines) + "\n").encode(), mode=0o644)
 
 
@@ -908,6 +926,45 @@ def cmd_mark(slug, uid, status, score, note):
         st.funlock(fd)
     review_info = f" (next review: {e.get('next_due')})" if status == "done" and e.get("next_due") else ""
     print(f"{uid}: {status}" + (f" {score}" if score else "") + review_info)
+
+
+def cmd_gap(slug, uid, node, what, outcome):
+    if not node or not what or not outcome or any(x.startswith("--") for x in (node, what, outcome)):
+        sys.exit("gap needs --node, --what and --outcome (retaught|known)")
+    if outcome not in GAP_OUTCOMES:
+        sys.exit(f"--outcome must be one of {', '.join(GAP_OUTCOMES)}")
+    node = st.clean_meta(node, 120)
+    what = st.clean_meta(what, 200)
+    if not node or not what:
+        sys.exit("--node and --what must not be empty")
+    d = store_dir(slug)
+    if uid not in {u["id"] for u in load(d, "units.json")}:
+        sys.exit(f"no unit {uid!r} in {slug}")
+    fd = st.flock_file(d, "progress.lock", 10)
+    try:
+        prog = progress(d)
+        e = prog["units"].setdefault(uid, {})
+        gaps = e.setdefault("gaps", [])
+        today = datetime.date.today().isoformat()
+        key = (node.lower(), what.lower())
+        for i, g in enumerate(gaps):
+            if (g.get("node", "").lower(), g.get("what", "").lower()) == key:
+                outcome = "retaught" if "retaught" in (g.get("outcome"), outcome) else outcome
+                g = gaps.pop(i)
+                g["outcome"] = outcome
+                g["date"] = today
+                gaps.append(g)
+                break
+        else:
+            gaps.append({"node": node, "what": what, "outcome": outcome, "date": today})
+        while len(gaps) > GAP_CAP:
+            idx = next((i for i, g in enumerate(gaps) if g.get("outcome") == "known"), 0)
+            del gaps[idx]
+        st.write_json(os.path.join(d, "progress.json"), prog)
+        mirror(d, slug, prog)
+    finally:
+        st.funlock(fd)
+    print(f"{uid}: gap saved ({outcome})")
 
 
 def cmd_review(slug, all_reviews=False):
@@ -948,6 +1005,22 @@ def cmd_review(slug, all_reviews=False):
     for s in target_list:
         status_tag = " (DUE)" if s["is_due"] else ""
         print(f"{s['id']} | {s['where']} | {s['due']}{status_tag} | {s['interval']}d | {s['reps']} | {s['score']}")
+
+    # Saved gaps first: units with re-taught gaps lead (stable sort keeps due order)
+    gap_units = []
+    for s in due_list:
+        gl = prog["units"].get(s["id"], {}).get("gaps") or []
+        if gl:
+            gap_units.append((s, gl))
+    if gap_units:
+        gap_units.sort(key=lambda x: not any(g.get("outcome") == "retaught" for g in x[1]))
+        print("\n## Due review gaps (ask these first):")
+        for s, gl in gap_units:
+            print(f"\n### {s['id']} ({s['where']}):")
+            for oc in ("retaught", "known"):
+                for g in gl:
+                    if g.get("outcome") == oc:
+                        print(f"- [{oc}] {g.get('node', '')}: {g.get('what', '')}")
 
     # Print quiz seeds for due units if cached
     if due_list:
@@ -1003,6 +1076,8 @@ def run(a):
         return cmd_brief(a[1], a[2], opt("--model") or "sonnet", factcheck_mode=factcheck_mode, fast_path=fast_path)
     if a[:1] == ["factcheck"] and len(a) >= 3:
         return cmd_factcheck(a[1], a[2], strict=("--strict" in a), spot_check=opt("--spot-check"), model=opt("--model") or "sonnet")
+    if a[:1] == ["gap"] and len(a) >= 3:
+        return cmd_gap(a[1], a[2], opt("--node"), opt("--what"), opt("--outcome"))
     if a[:1] == ["mark"] and len(a) >= 4:
         return cmd_mark(a[1], a[2], a[3], opt("--score"), opt("--note"))
     sys.exit(__doc__)
