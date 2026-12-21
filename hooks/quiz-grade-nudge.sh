@@ -61,8 +61,9 @@ except OSError:
     sys.exit(0)
 if not teach:
     sys.exit(0)
-msg = ("Open your next reply with visible text grading this answer: right or wrong, the correct option, "
-       "and 1-3 sentences on why (and why his choice is wrong, if it was). Your reply must begin with a "
+msg = ("Open your next reply with visible text grading this answer in 3 parts: verdict and key mechanism "
+       "(right or wrong, the correct option), why his chosen option breaks (or the most tempting distractor, "
+       "if he was right), and a link forward to the next node. Your reply must begin with a "
        "text block; never send AskUserQuestion in a message with no text before it. Drafting a table, "
        "example or explanation in thinking is not writing it: he sees none of your thinking.")
 if bare_question is not None:
