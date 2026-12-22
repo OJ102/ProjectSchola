@@ -179,6 +179,27 @@ if want quiz-nudge; then
   o=$(jq -nc '{transcript_path:"/nonexistent"}' | bash "$G" 2>/dev/null); rc=$?
   [ $rc = 0 ] && [ -z "$o" ] && ok "nudge: fails open on a missing transcript" || bad "nudge: fails open on a missing transcript" "rc=$rc $o"
   grep -q 'quiz-grade-nudge' <(jq -c '.hooks.PreToolUse' "$HOOKS/hooks.json") && bad "nudge: never registered as a blocking PreToolUse hook" || ok "nudge: never registered as a blocking PreToolUse hook"
+  # issue #5 T4: the reminder names the 3-part feedback cadence, in order
+  ctx() { jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$1"; }
+  C1=$(ctx "$(nudge "$TEACH")"); C2=$(ctx "$(nudge "$SKILL")")
+  for w in 'visible' 'verdict' 'mechanism' 'distractor'; do
+    grep -qi "$w" <<<"$C1" && ok "nudge cadence: teach reminder mentions '$w'" || bad "nudge cadence: teach reminder mentions '$w'" "$C1"
+  done
+  grep -qiE 'link forward|next node' <<<"$C1" && ok "nudge cadence: reminder mentions the link forward / next node" || bad "nudge cadence: reminder mentions the link forward / next node" "$C1"
+  grep -qiE 'chose|chosen|pick' <<<"$C1" && ok "nudge cadence: reminder says why the chosen option breaks" || bad "nudge cadence: reminder says why the chosen option breaks" "$C1"
+  python3 -I -c '
+import re, sys
+t = sys.stdin.read().lower()
+def at(p):
+    m = re.search(p, t); return m.start() if m else -1
+a, b, c = at(r"verdict"), at(r"chose|chosen|pick|distractor"), at(r"link forward|next node")
+sys.exit(0 if 0 <= a < b < c else 1)' <<<"$C1" \
+    && ok "nudge cadence: order is verdict, then why the pick breaks, then link forward" || bad "nudge cadence: order is verdict, then why the pick breaks, then link forward" "$C1"
+  grep -qiE '(begin|start)[^.]*text|text[^.]*(begin|start)' <<<"$C1" && ok "nudge cadence: reply must still begin with a text block" || bad "nudge cadence: reply must still begin with a text block" "$C1"
+  o=$(nudge "$TEACH" "$SAY" "$ASK" "$ANS" "$THINK" "$ASK"); jq -e '.hookSpecificOutput.hookEventName == "PostToolUse"' <<<"$o" >/dev/null 2>&1 \
+    && ok "nudge cadence: bare-question repair is valid JSON with hookEventName PostToolUse" || bad "nudge cadence: bare-question repair is valid JSON with hookEventName PostToolUse" "$o"
+  { grep -qi 'verdict' <<<"$C2" && grep -qi 'mechanism' <<<"$C2" && grep -qiE 'link forward|next node' <<<"$C2" && grep -qi 'visible' <<<"$C2"; } \
+    && ok "nudge cadence: Skill-invocation path gets the cadence text too" || bad "nudge cadence: Skill-invocation path gets the cadence text too" "$C2"
 fi
 
 # ============================================================================
@@ -758,6 +779,13 @@ if want explain-back; then
   while IFS= read -r l; do
     case "$l" in ok\ *) ok "explain-back: ${l#ok }";; FAIL\ *) l="${l#FAIL }"; bad "explain-back: ${l%% :: *}" "${l#* :: }";; *) [ -n "$l" ] && bad "explain-back: checker output" "$l";; esac
   done < <(bash "$ROOT/tests/test_explain_back_docs.sh" 2>&1)
+fi
+
+echo "== readability =="
+if want readability; then
+  while IFS= read -r l; do
+    case "$l" in ok\ *) ok "readability: ${l#ok }";; FAIL\ *) l="${l#FAIL }"; bad "readability: ${l%% :: *}" "${l#* :: }";; *) [ -n "$l" ] && bad "readability: checker output" "$l";; esac
+  done < <(bash "$ROOT/tests/test_readability_docs.sh" 2>&1)
 fi
 
 
